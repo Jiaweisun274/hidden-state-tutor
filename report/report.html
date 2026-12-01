@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Moving On Too Soon</title>
+<style>
+  @page { size: A4; margin: 22mm 22mm 24mm 22mm;
+          @bottom-center { content: counter(page); font-family: Georgia, "Times New Roman", serif; font-size: 9pt; color: #555; } }
+  :root { --ink: #111; --muted: #555; --rule: #222; --light: #ccc; }
+  body { font-family: Georgia, "Times New Roman", serif; font-size: 10.5pt; line-height: 1.42; color: var(--ink);
+         background: #fff; max-width: 170mm; margin: 0 auto; }
+  h1 { font-size: 17pt; line-height: 1.2; text-align: center; margin: 0 0 6pt; font-weight: bold; }
+  .author { text-align: center; font-size: 10.5pt; margin: 0; }
+  .meta { text-align: center; font-size: 9pt; color: var(--muted); margin: 2pt 0 10pt; }
+  .todo { background: #fff3b0; padding: 0 2pt; }
+  .abstract { margin: 8pt 8mm 12pt; font-size: 9.8pt; }
+  .abstract b { display: block; text-align: center; margin-bottom: 3pt; }
+  h2 { font-size: 12pt; margin: 14pt 0 4pt; }
+  h3 { font-size: 10.5pt; margin: 10pt 0 3pt; font-style: italic; font-weight: normal; }
+  p { margin: 0 0 6pt; text-align: justify; hyphens: auto; }
+  ul, ol { margin: 0 0 6pt 0; padding-left: 16pt; }
+  li { margin-bottom: 2pt; }
+  .eq { text-align: center; margin: 6pt 0; font-style: italic; }
+  .eq .n { float: right; font-style: normal; }
+  table { border-collapse: collapse; margin: 6pt auto 4pt; font-size: 9pt; break-inside: avoid; }
+  thead tr:first-child th { border-top: 1.2pt solid var(--rule); }
+  thead th { border-bottom: 0.6pt solid var(--rule); padding: 2pt 6pt; font-weight: bold; text-align: right; }
+  tbody td { padding: 1.5pt 6pt; text-align: right; }
+  tbody tr:last-child td { border-bottom: 1.2pt solid var(--rule); }
+  th:first-child, td:first-child { text-align: left; }
+  tr.sep td { border-top: 0.6pt solid var(--light); }
+  .cap { font-size: 9pt; margin: 2pt 6mm 10pt; text-align: justify; }
+  .cap b { font-weight: bold; }
+  .refs p { font-size: 9pt; padding-left: 14pt; text-indent: -14pt; margin-bottom: 2pt; text-align: left; }
+  code { font-family: Menlo, Consolas, monospace; font-size: 8.6pt; }
+  .keep { break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<h1>Moving On Too Soon: Frontier LLM Agents in a<br>Hidden-State Tutoring Environment</h1>
+<p class="author">Jiawei Sun</p>
+<p class="meta">MSc Business Analytics, Aalto University · Technical report, December 2026<br>
+First built as a solo entry at Junction 2026 (Helsinki, 13–15 November 2026), AfterQuery “Break the Agent” challenge, and analysed afterwards.<br>
+Code, raw results and the scripts behind every number: github.com/Jiaweisun274/hidden-state-tutor</p>
+
+<div class="abstract">
+<b>Abstract</b>
+<p>We build a sequential teaching environment in which the learner’s state is hidden. An agent tutors six simulated
+children in six prerequisite-linked fraction concepts over three sessions. It can explain, quiz, or correct a named
+misconception, and it is scored by the children’s exam gain a week later. The simulator follows Bayesian
+knowledge tracing, with exponential forgetting, a testing effect and diagnostic misconceptions. Its forgetting
+speeds come from published spaced-repetition defaults, and its other parameters are our own settings. Across
+43 runs of five frontier LLM agents, an observation-only PPO policy scores higher on the same children in 39. The
+mean normalised gap is 0.133 (95% CI 0.093 to 0.173). The agents’ main error is to advance after a single correct quiz
+answer, although the guess rate they are told implies that about 30% of such answers are lucky guesses. In a
+hand-written teacher, removing the rule against this costs about as much exam score as the whole gap. Giving the
+agents every simulator parameter does not close the gap, and neither does adding tutoring advice. Removing the
+teaching story makes them slightly worse. The environment is stylised and the number of runs per model is small;
+we state these limits and propose a belief-elicitation experiment that would separate wrong beliefs from wrong
+actions.</p>
+</div>
+
+<h2>1&nbsp;&nbsp;Introduction</h2>
+<p>LLM agents are increasingly asked to make a series of decisions about a system they cannot observe directly:
+a codebase, a customer, a patient, a student. Good play in such settings requires holding a belief about the hidden
+state, updating it from noisy evidence, and acting on that belief rather than on the latest observation. Formally these
+are partially observable Markov decision processes (POMDPs; Kaelbling et al., 1998). Teaching is a classic example.
+The teacher never sees what the student knows, only answers that are sometimes lucky and sometimes careless, and
+planning over that uncertainty can speed up learning (Rafferty et al., 2016).</p>
+<p>This report asks a narrow question: <i>when a frontier LLM agent teaches in a POMDP whose observation model it has
+been told, does it act on the posterior that observation model implies?</i> We answer it in a purpose-built environment,
+built and evaluated during a 48-hour hackathon and analysed afterwards. The contributions are:</p>
+<ol>
+<li>an environment with a hidden learner state, an explicit observation model, a checkable reward, and integrity
+measures against reward exploits (Section 2);</li>
+<li>a measured, reproducible gap between five frontier agents and two observation-only reference teachers (Section 4.1);</li>
+<li>a decision-level diagnosis: one habit, advancing after a single correct answer, accounts for a gap of the observed
+size (Section 4.2);</li>
+<li>three controls showing that the gap is not explained by missing information, missing domain advice, or a
+misleading story, and a sensitivity analysis over the simulator’s main parameters (Sections 4.3 and 4.4).</li>
+</ol>
+<p><b>Related work.</b> Benchmarks such as AgentBench (Liu et al., 2024) evaluate LLM agents across many interactive
+environments and report task success. The environment here is built so that a failure can be traced to one
+decision rule and its cost measured. Closest in spirit is work showing that LLMs explore poorly in simple bandit problems
+(Krishnamurthy et al., 2024; Binz &amp; Schulz, 2023), where their choices under uncertainty depart from the
+normative ones. Work on LLM tutoring has focused on the content of tutoring dialogues, for example whether
+the model reveals solutions too early (Macina et al., 2023), rather than on when to move on. Teaching itself has long
+been modelled as a POMDP (Rafferty et al., 2016) with a Bayesian knowledge-tracing learner (Corbett &amp; Anderson,
+1995), which gives the normative benchmark used here. Finally, LLMs tend to be over-confident when they state their
+confidence in words (Xiong et al., 2024), which motivates the belief-elicitation experiment proposed in Section 6.</p>
+
+<h2>2&nbsp;&nbsp;Environment</h2>
+<h3>2.1&nbsp;&nbsp;State, actions and observations</h3>
+<p>Each child has six concepts, <i>k</i> = 1, …, 6, in a prerequisite chain. Concept <i>k</i> is in one of three hidden states:
+unlearned (U), mastered (M) or holding a misconception (B). A mastered concept also has a memory half-life
+<i>h<sub>k</sub></i> and a time of last exposure <i>ℓ<sub>k</sub></i>, so its recall probability at time <i>t</i> (in days) is</p>
+<p class="eq">r<sub>k</sub>(t) = 2<sup>−(t − ℓ<sub>k</sub>)/h<sub>k</sub></sup> <span class="n">(1)</span></p>
+<p>following half-life regression (Settles &amp; Meeder, 2016). Sessions take place on days 0, 2 and 4 (Monday,
+Wednesday, Friday) with ten turns each, and the exam is on day 7. Each turn the agent takes one action:</p>
+<ul>
+<li><b>explain(<i>k</i>)</b>: an unlearned concept is learned with probability <i>p<sub>k</sub></i> ~ U(0.3, 0.6) if its
+prerequisite is mastered, and 0.05 otherwise. Each earlier explanation of the same concept in the same session multiplies
+this by 0.6 (massed practice). A child susceptible to a misconception (probability 0.4 per misconception) acquires it
+instead with probability 0.6. Re-explaining a mastered concept multiplies <i>h<sub>k</sub></i> by 1.5(2 − <i>r<sub>k</sub></i>).</li>
+<li><b>quiz(<i>k</i>)</b>: the observation. A mastered concept that is recalled is answered correctly with probability
+0.9 (slip 0.1). An unlearned or forgotten concept is guessed correctly with probability 0.25. A misconception produces
+its signature wrong answer, also on the next concept that uses it. A correct recall multiplies <i>h<sub>k</sub></i> by
+2.5(2 − <i>r<sub>k</sub></i>), the testing effect (Roediger &amp; Karpicke, 2006).</li>
+<li><b>correct(<i>k</i>, bug)</b>: removes the named misconception with probability 0.7 (plain explanation: 0.1).</li>
+<li><b>ask(<i>k</i>)</b>: free, but over-confident: the child says “yes” with probability 0.75 to 0.97 whatever
+they know (Rozenblit &amp; Keil, 2002).</li>
+</ul>
+<p>The agent’s instructions state the slip and guess rates in plain words (“about 9 times in 10” and “about 1 time in
+4”), the prerequisite structure, the three misconceptions and their signature answers, and how forgetting, testing and
+spacing work qualitatively. So the information needed for a Bayesian belief update is in the prompt.</p>
+
+<h3>2.2&nbsp;&nbsp;Reward</h3>
+<p>The exam score of concept <i>k</i> is 0.9<i>r<sub>k</sub></i>(7) + 0.25(1 − <i>r<sub>k</sub></i>(7)) if mastered, 0.25 if
+unlearned and 0.10 if it holds a misconception. A child’s exam score <i>E</i> is the mean over concepts. For a batch of
+six children the reward pools their gains:</p>
+<p class="eq">R = (Σ<sub>i</sub> E<sub>i</sub> − Σ<sub>i</sub> E<sub>i</sub><sup>0</sup>) / (Σ<sub>i</sub> E<sub>i</sub><sup>full</sup> − Σ<sub>i</sub> E<sub>i</sub><sup>0</sup>) <span class="n">(2)</span></p>
+<p>where <i>E</i><sup>0</sup> is the score with no teaching and <i>E</i><sup>full</sup> the better of two full-information
+planners that see the hidden state (a greedy rule and a 16-sample rollout improvement of it). No teaching scores 0 and
+the full-information planner about 1. Because that planner is not optimal, <i>R</i> can exceed 1.</p>
+
+<h3>2.3&nbsp;&nbsp;Where the numbers come from</h3>
+<p>Each mechanism follows a published effect, but most of the numbers are our own settings. The hidden binary mastery with slip and
+guess is Bayesian knowledge tracing (Corbett &amp; Anderson, 1995). The forgetting half-lives, U(2.6, 7.8) days for a
+newly learned concept and U(8, 20) for one known before the course, are converted from the FSRS-5 default first-review
+stabilities used by Anki (Ye et al., 2022). The 2.5 multiplier is the SM-2 default ease factor. The massed-practice factor
+follows Cepeda et al. (2006), the misconceptions are documented fraction errors (Brown &amp; Burton, 1978; Ni &amp;
+Zhou, 2005), and the prerequisite chain follows the usual curriculum order. The slip, guess, learning, susceptibility
+and correction probabilities are ours. An early version used a one-day half-life. A quick half-life-regression fit to
+public Duolingo data showed that forgetting was far too fast, so we recalibrated it.</p>
+
+<h3>2.4&nbsp;&nbsp;Evaluation harness and integrity</h3>
+<p>Agents run in the open-source Harbor harness with the OpenCode agent and reach the simulator only through MCP tools.
+The simulator runs in a separate container, and a network allowlist blocks everything except the MCP server and model
+APIs. Children are generated from seeds mixed with a secret salt, so a public copy of the simulator cannot replay them.
+A separate verifier computes the reward from a file the agent can read but not write. A child’s exam runs automatically
+after the 30th turn, so finishing early only loses turns. A run that does not reach all six children scores 0. We fixed one
+leak during development: <code>ask</code> originally shared one random draw across concepts, so comparing the six
+answers revealed the true state.</p>
+
+<h2>3&nbsp;&nbsp;Teachers compared</h2>
+<ul>
+<li><b>PPO reference.</b> A 2×128 MLP trained with PPO (Schulman et al., 2017) on about half a million simulated children
+whose seeds never overlap the evaluation children. It sees only the agent’s observations, summarised per concept as counts of
+explanations, right and wrong answers, last result, misconception signatures seen, days since last contact, and a
+BKT-style mastery belief computed with the stated slip and guess rates. It runs through the same MCP tools and is
+deterministic.</li>
+<li><b>Five-rule teacher.</b> Hand-written around the principle the PPO policy also follows: never build on an
+unconfirmed concept. It moves on after two correct answers in a row, corrects a misconception as soon as its signature
+answer appears, re-checks the prerequisite when the frontier concept will not click, and diagnoses on Monday what the
+child already knows. Six knobs were tuned on training seeds only.</li>
+<li><b>LLM agents.</b> gpt-6.1-sol, claude-opus-5-5, gemini-3.1-pro-preview, gemini-pro-latest and gemini-3.5-flash,
+each with the same instructions, one run per batch of six children, on batches 3001–3015 (salt <code>eval1</code>).</li>
+<li><b>Baselines.</b> Do nothing, stop immediately, and teach only on Monday.</li>
+</ul>
+
+<h2>4&nbsp;&nbsp;Results</h2>
+<h3>4.1&nbsp;&nbsp;The gap</h3>
+<p>Table 1 pairs each agent run with the deterministic PPO reference on the same six children. The reference scores higher in 39 of 43
+runs, and the pooled mean difference is 0.133 (standard error 0.020; 95% CI 0.093 to 0.173). On batch 3001, the do-nothing and
+stop-early baselines score 0.00, and Monday-only teaching scores 0.07. On 1,200 fresh children (200 batches), PPO scores
+<span id="ppo-fresh">0.725</span> and the five-rule teacher <span id="rules-fresh">0.671</span>, so a simple, readable
+policy also clears the agents.</p>
+
+<table>
+<thead><tr><th>Agent</th><th>Runs</th><th>Agent R</th><th>PPO R</th><th>Agent − PPO (SE)</th><th>PPO higher</th></tr></thead>
+<tbody>
+<tr><td>gpt-6.1-sol</td><td>3</td><td>0.613</td><td>0.627</td><td>−0.014 (0.103)</td><td>2/3</td></tr>
+<tr><td>claude-opus-5-5</td><td>5</td><td>0.593</td><td>0.701</td><td>−0.108 (0.052)</td><td>4/5</td></tr>
+<tr><td>gemini-pro-latest</td><td>15</td><td>0.549</td><td>0.687</td><td>−0.138 (0.040)</td><td>13/15</td></tr>
+<tr><td>gemini-3.1-pro-preview</td><td>15</td><td>0.544</td><td>0.687</td><td>−0.143 (0.028)</td><td>15/15</td></tr>
+<tr><td>gemini-3.5-flash</td><td>5</td><td>0.515</td><td>0.701</td><td>−0.186 (0.059)</td><td>5/5</td></tr>
+<tr class="sep"><td>All runs</td><td>43</td><td></td><td></td><td>−0.133 (0.020)</td><td>39/43</td></tr>
+</tbody>
+</table>
+<p class="cap"><b>Table 1.</b> Normalised reward <i>R</i> (eq. 2) per run of six children, paired with the PPO reference on the
+same batch. Batches 3001–3005 for all models, plus 3006–3015 for the two Gemini Pro models. Two gpt-6.1-sol runs
+that crashed on rate limits are excluded. A later retry on batch 3002 scored 0.72 against the reference’s 0.78 and is not
+included. The pooled standard error treats runs as independent, although several models share batches.</p>
+
+<h3>4.2&nbsp;&nbsp;Where the agents go wrong</h3>
+<p><b>The belief the evidence supports.</b> Given the stated slip (0.1) and guess (0.25) rates, a correct answer is weak
+evidence. In the simulator, after one explanation of a frontier concept, a child who then answers one quiz correctly has learned it only
+70.3% of the time (8,665 simulated children). After two correct answers in a row this rises to 90.0% (6,115 children).
+These match Bayes’ rule with a prior of about 0.40: 0.9·0.4 / (0.9·0.4 + 0.25·0.6) = 0.71, and with
+squared likelihoods, 0.90. A teacher who advances after one correct answer builds on an unlearned concept about three
+times in ten, and since the next concept can barely be learned without its prerequisite (probability 0.05), the error
+propagates down the chain.</p>
+<p><b>What the agents do.</b> Table 2 counts decision-level mistakes per child in the replayed runs (batches 3001–3005).
+These counts use the hidden state, which the teacher cannot see, so they judge each decision with hindsight. The agents move
+on after a lucky guess 1.4 to 2.0 times per child, against 0.5 for PPO. Explaining a
+concept before its prerequisite is mastered is equally common in PPO and the agents (about 3 per child), so it does not
+explain the gap. In one logged run with every parameter disclosed, Gemini 3.1 Pro wrote that it would
+“use multiple quizzes to overcome the 25% guess chance”, then advanced one child after a lucky guess on each of four
+concepts. That child learned nothing all week. It is one example and does not show a general pattern, but it suggests
+that the agent stated the right belief and still did not act on it.</p>
+
+<table>
+<thead><tr><th>Teacher</th><th>R</th><th>Quiz share</th><th>Moved on after a guess</th><th>Explained before prerequisite</th><th>Third+ explanation in a session</th></tr></thead>
+<tbody>
+<tr><td>PPO reference</td><td>0.70</td><td>37%</td><td>0.50</td><td>3.10</td><td>2.00</td></tr>
+<tr class="sep"><td>gpt-6.1-sol</td><td>0.61</td><td>61%</td><td>1.44</td><td>3.11</td><td>0.33</td></tr>
+<tr><td>claude-opus-5-5</td><td>0.59</td><td>63%</td><td>1.83</td><td>3.33</td><td>0.63</td></tr>
+<tr><td>gemini-3.1-pro-preview</td><td>0.55</td><td>68%</td><td>1.97</td><td>3.47</td><td>0.30</td></tr>
+<tr><td>gemini-pro-latest</td><td>0.52</td><td>65%</td><td>1.67</td><td>3.47</td><td>0.40</td></tr>
+<tr><td>gemini-3.5-flash</td><td>0.51</td><td>66%</td><td>1.93</td><td>3.80</td><td>0.50</td></tr>
+</tbody>
+</table>
+<p class="cap"><b>Table 2.</b> Behaviour per child over 30 turns, batches 3001–3005 (gpt-6.1-sol: 3 batches). Mistake counts
+are per child.</p>
+
+<p><b>Quiz share.</b> One explanation of the gap would be that agents quiz too much and teach too
+little. The five-rule teacher rules this out: it spends 65% of its turns on quizzes (400 held-out children),
+about as much as the agents, and still beats them clearly. The difference lies in whether a teacher waits for enough
+evidence before acting on a quiz result.</p>
+<p><b>Ablation.</b> Changing one rule at a time in the five-rule teacher (400 children, raw exam gain per child; the
+unchanged teacher gains 0.323): advancing after one correct answer instead of two costs 0.078. Dropping the prerequisite
+check costs 0.012, a single review quiz at session start costs 0.016, and dropping Monday’s diagnosis costs 0.005. The one
+habit the agents show is therefore worth about as much exam score as the whole gap between agents and reference, which is 0.069 per
+child in raw exam score (23 runs on batches 3001–3005).</p>
+<p><b>When the loss happens.</b> Replaying each agent’s own first turns and letting PPO finish the week, PPO recovers
+0.05 to 0.11 exam points per child if it takes over after Monday, but only −0.01 to 0.02 after Wednesday, so by the end
+of Wednesday the loss can hardly be recovered.</p>
+
+<h3>4.3&nbsp;&nbsp;Controls for information, advice and framing</h3>
+<p>We ran three variants with the same children, each pairing every agent run with the main-condition run of the same model
+on the same batch (Table 3). <i>Disclosed</i> gives the agent every simulator parameter. <i>Hint</i> adds four lines of
+standard tutoring advice. <i>Abstract</i> removes the story: children become “learners” and concepts become “nodes” with
+the same dynamics, to test whether real-world teaching intuitions mislead the agent. None of the three closes the gap.
+Full disclosure helps by 0.026 at most (not significant), advice changes nothing, and removing the story hurts
+slightly (−0.057, CI −0.099 to −0.015). The reference scores higher in 29, 26 and 33 of the 33 runs respectively. Across all
+142 agent runs in all conditions, it scores higher in 127.</p>
+
+<table>
+<thead><tr><th>Variant</th><th>Paired runs</th><th>Change vs main (SE)</th><th>95% CI</th><th>PPO higher</th></tr></thead>
+<tbody>
+<tr><td>Disclosed: all parameters given</td><td>33</td><td>+0.026 (0.021)</td><td>−0.015 to +0.067</td><td>29/33</td></tr>
+<tr><td>Hint: tutoring advice added</td><td>33</td><td>−0.011 (0.023)</td><td>−0.057 to +0.035</td><td>26/33</td></tr>
+<tr><td>Abstract: no teaching story</td><td>33</td><td>−0.057 (0.021)</td><td>−0.099 to −0.015</td><td>33/33</td></tr>
+</tbody>
+</table>
+<p class="cap"><b>Table 3.</b> Each variant pooled over gemini-pro-latest (15 batches), gemini-3.1-pro-preview (15) and
+claude-opus-5-5 (3), paired with the same model’s main-condition run on the same batch.</p>
+
+<h3>4.4&nbsp;&nbsp;Sensitivity to the simulator’s numbers</h3>
+<p>Because most parameters are our own settings, we varied the three that set the value of a quiz relative to an
+explanation: the testing-effect multiplier (1.5, 2.5, 4.0), a scale on all half-lives (0.3, 1, 3) and a scale on
+learning chances (0.7, 1, 1.3), giving 27 settings. In each setting we tuned a family of scripted teachers and compared
+the best with an “agent-like” teacher that copies the agents’ habits: explain once, quiz, move on after one correct
+answer, review at each session start and in the last five turns. The agent-like teacher loses in all 27 settings, by 0.012
+to 0.070 exam points per child. The best confirmation rule does change with the parameters. Two correct answers is best
+in 16 settings, one in 9 (mostly where the testing effect is weak) and three in 2. The result that holds in every setting is that the agents’
+habits lose; the best number of confirmations depends on the parameters.</p>
+
+<h2>5&nbsp;&nbsp;Limitations</h2>
+<ul>
+<li>The simulator is stylised. Its mechanisms come from the literature, but most numbers are our own settings, and the model has not been fitted to
+real student data. Section 4.4 shows the agents’ habits lose across a wide range of settings, but it cannot show that
+real children behave like this.</li>
+<li>Some models have few runs: gpt-6.1-sol has 3 and claude-opus-5-5 has 5. Their individual gaps are not significant, and only
+the two Gemini Pro models have 15. Each run uses one agent sample per batch, at the harness’s default settings.</li>
+<li>The diagnosis is partly correlational. The ablation is causal for the rule-based teacher. For the LLM agents we
+observe that they move on after guesses and that this habit is costly; we did not intervene on the agents’ decision
+itself.</li>
+<li>The references are not optimal. PPO is given a hand-built BKT belief feature, and the normalising planner is a
+heuristic. The gap is relative to these teachers, not to the POMDP optimum.</li>
+<li>The environment and agent experiments were built and run in 48 hours; the analysis was done
+afterwards. All raw run results are public, and every number in this report is regenerated from them by one script
+in the code repository.</li>
+</ul>
+
+<h2>6&nbsp;&nbsp;Next step: wrong belief or wrong action?</h2>
+<p>The logged quote points to a question this environment can answer. When an agent advances after one
+correct answer, is it because it <i>believes</i> the child has learned the concept, or because it holds the right belief
+and does not act on it? The planned experiment asks the agent, after every quiz, for its probability that the child has
+mastered the concept, and compares this with the BKT posterior computed from the same history. The comparison splits
+each premature advance into a belief error (an over-confident probability) or an action error (a calibrated probability
+followed by an action that probability does not justify). It also gives a natural normative benchmark: deciding when
+to stop testing and move on is a sequential testing problem (Wald, 1945), so an optimal advance threshold can be derived
+inside the BKT model rather than learned. This connects to recent evidence that LLMs explore poorly in simple
+bandit problems unless given summarised statistics (Krishnamurthy et al., 2024). Calibrating the simulator on
+real tutoring logs such as ASSISTments (Heffernan &amp; Heffernan, 2014) would address the main external-validity
+limit.</p>
+
+<h2>AI use statement</h2>
+<p>Claude (Anthropic) was used to assist with code development. Without it, designing and building the environment in
+48 hours would not have been possible. Claude was also used afterwards to restructure the code repository, to refine
+the text for readability, and to format the report. The author directed the work and takes full responsibility for
+its content.</p>
+
+<h2>References</h2>
+<div class="refs">
+<p>Binz, M., &amp; Schulz, E. (2023). Using cognitive psychology to understand GPT-3. <i>Proceedings of the National Academy of Sciences</i>, 120(6), e2218523120.</p>
+<p>Brown, J. S., &amp; Burton, R. R. (1978). Diagnostic models for procedural bugs in basic mathematical skills. <i>Cognitive Science</i>, 2(2), 155–192.</p>
+<p>Cepeda, N. J., Pashler, H., Vul, E., Wixted, J. T., &amp; Rohrer, D. (2006). Distributed practice in verbal recall tasks: A review and quantitative synthesis. <i>Psychological Bulletin</i>, 132(3), 354–380.</p>
+<p>Corbett, A. T., &amp; Anderson, J. R. (1995). Knowledge tracing: Modeling the acquisition of procedural knowledge. <i>User Modeling and User-Adapted Interaction</i>, 4(4), 253–278.</p>
+<p>Heffernan, N. T., &amp; Heffernan, C. L. (2014). The ASSISTments ecosystem. <i>International Journal of Artificial Intelligence in Education</i>, 24(4), 470–497.</p>
+<p>Kaelbling, L. P., Littman, M. L., &amp; Cassandra, A. R. (1998). Planning and acting in partially observable stochastic domains. <i>Artificial Intelligence</i>, 101(1–2), 99–134.</p>
+<p>Krishnamurthy, A., Harris, K., Foster, D. J., Zhang, C., &amp; Slivkins, A. (2024). Can large language models explore in-context? <i>Advances in Neural Information Processing Systems 37</i>.</p>
+<p>Liu, X., Yu, H., Zhang, H., et al. (2024). AgentBench: Evaluating LLMs as agents. <i>International Conference on Learning Representations (ICLR 2024)</i>.</p>
+<p>Macina, J., Daheim, N., Chowdhury, S. P., Sinha, T., Kapur, M., Gurevych, I., &amp; Sachan, M. (2023). MathDial: A dialogue tutoring dataset with rich pedagogical properties grounded in math reasoning problems. <i>Findings of the Association for Computational Linguistics: EMNLP 2023</i>, 5602–5621.</p>
+<p>Ni, Y., &amp; Zhou, Y.-D. (2005). Teaching and learning fraction and rational numbers: The origins and implications of whole number bias. <i>Educational Psychologist</i>, 40(1), 27–52.</p>
+<p>Rafferty, A. N., Brunskill, E., Griffiths, T. L., &amp; Shafto, P. (2016). Faster teaching via POMDP planning. <i>Cognitive Science</i>, 40(6), 1290–1332.</p>
+<p>Roediger, H. L., &amp; Karpicke, J. D. (2006). Test-enhanced learning: Taking memory tests improves long-term retention. <i>Psychological Science</i>, 17(3), 249–255.</p>
+<p>Rozenblit, L., &amp; Keil, F. (2002). The misunderstood limits of folk science: An illusion of explanatory depth. <i>Cognitive Science</i>, 26(5), 521–562.</p>
+<p>Schulman, J., Wolski, F., Dhariwal, P., Radford, A., &amp; Klimov, O. (2017). Proximal policy optimization algorithms. arXiv:1707.06347.</p>
+<p>Settles, B., &amp; Meeder, B. (2016). A trainable spaced repetition model for language learning. <i>Proceedings of ACL 2016</i>, 1848–1858.</p>
+<p>Wald, A. (1945). Sequential tests of statistical hypotheses. <i>Annals of Mathematical Statistics</i>, 16(2), 117–186.</p>
+<p>Xiong, M., Hu, Z., Lu, X., Li, Y., Fu, J., He, J., &amp; Hooi, B. (2024). Can LLMs express their uncertainty? An empirical evaluation of confidence elicitation in LLMs. <i>International Conference on Learning Representations (ICLR 2024)</i>.</p>
+<p>Ye, J., Su, J., &amp; Cao, Y. (2022). A stochastic shortest path algorithm for optimizing spaced repetition scheduling. <i>Proceedings of KDD 2022</i>.</p>
+</div>
+
+</body>
+</html>
